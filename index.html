@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Aladdin & Sorcerer Slot - Test Interface</title>
+        <style>
+            body {
+                font-family: Arial, sans-serif;
+                max-width: 800px;
+                margin: 0 auto;
+                padding: 20px;
+                background-color: #1a1a2e;
+                color: #e6e6e6;
+            }
+            .container {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            .control-panel {
+                background: #16213e;
+                padding: 20px;
+                border-radius: 8px;
+                box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            }
+            .game-display {
+                background: #0f3460;
+                padding: 20px;
+                border-radius: 8px;
+                min-height: 200px;
+                font-family: monospace;
+                white-space: pre-wrap;
+                overflow-y: auto;
+                overflow-x: hidden;
+                max-height: 400px;
+                height: 400px;
+            }
+            .game-log {
+                background: #06254b;
+                padding: 20px;
+                border-radius: 8px;
+                min-height: 200px;
+                font-family: monospace;
+                white-space: pre-wrap;
+                overflow-y: auto;
+                overflow-x: hidden;
+                max-height: 300px;
+                height: 300px;
+            }
+            button {
+                background: #4e9af1;
+                color: white;
+                border: none;
+                padding: 10px 15px;
+                border-radius: 4px;
+                cursor: pointer;
+                font-size: 16px;
+                margin-right: 10px;
+                transition: background 0.3s;
+            }
+            button:hover {
+                background: #3a7bc8;
+            }
+            button:disabled {
+                background: #555;
+                cursor: not-allowed;
+            }
+            input,
+            select {
+                padding: 8px;
+                border-radius: 4px;
+                border: 1px solid #444;
+                background: #2a2a4a;
+                color: white;
+                margin: 5px 0;
+            }
+            .player-info {
+                margin-bottom: 15px;
+            }
+            .reel-display {
+                display: grid;
+                grid-template-columns: repeat(5, 1fr);
+                gap: 10px;
+                margin: 20px 0;
+            }
+            .reel-cell {
+                background: #2a2a4a;
+                border: 1px solid #444;
+                aspect-ratio: 1;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 24px;
+                border-radius: 4px;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <h1>Aladdin & Sorcerer Slot - Test Interface</h1>
+
+            <div class="player-info">
+                <div>
+                    <label for="playerId">Player ID:</label>
+                    <input type="text" id="playerId" value="player1" />
+                    <button id="initBtn">Initialize Player</button>
+                </div>
+                <div>
+                    <label for="bet">Bet Amount:</label>
+                    <input
+                        type="number"
+                        id="bet"
+                        value="100"
+                        min="10"
+                        step="10"
+                    />
+                    <label for="betPerLine">Bet Per Line:</label>
+                    <input type="number" id="betPerLine" value="10" min="1" />
+                </div>
+            </div>
+
+            <div class="control-panel">
+                <button id="spinBtn" disabled>Spin</button>
+                <button id="collectBtn" disabled>Collect Win</button>
+            </div>
+
+            <div class="reel-display" id="reelDisplay">
+                <!-- Reels will be populated by JavaScript -->
+            </div>
+
+            <h3>Game Log</h3>
+            <div class="game-log" id="gameLog">
+                <div
+                    id="logOutput"
+                    style="max-height: 200px; overflow-y: auto"
+                ></div>
+            </div>
+            <div class="game-display" id="gameOutput">
+                Welcome! Please initialize the game to begin.
+            </div>
+
+            <h5>correct spin result</h5>
+            <h6>
+                balance=99,999.00&index=3&balance_cash=99,999.00&balance_bonus=0.00&na=s&stime=1754039450865&sver=5&<br />
+                counter=6&ntp=-1.00
+            </h6>
+        </div>
+
+        <script>
+            const API_BASE = 'http://localhost:3009/api'
+            let gameState = null
+
+            // DOM Elements
+            const initBtn = document.getElementById('initBtn')
+            const spinBtn = document.getElementById('spinBtn')
+            const collectBtn = document.getElementById('collectBtn')
+            const gameOutput = document.getElementById('gameOutput')
+            const logOutput = document.getElementById('logOutput')
+            const reelDisplay = document.getElementById('reelDisplay')
+
+            // Helper function to get the current file and line for logging
+            function getCallerInfo() {
+                try {
+                    const stack = new Error().stack.split('\n')
+                    // The 4th line in the stack trace is the caller of the log function
+                    const callerLine = stack[3]?.trim() || ''
+                    const match = callerLine.match(/at\s+(.+):(\d+):(\d+)/)
+                    if (match) {
+                        const filePath = match[1].split('/').pop()
+                        return `${filePath}:${match[2]}`
+                    }
+                } catch (e) {}
+                return 'unknown:0'
+            }
+
+            // Helper functions
+            function log(message) {
+                const timestamp = new Date().toLocaleTimeString()
+                const callerInfo = getCallerInfo()
+                const logMessage = `[${timestamp}] [${callerInfo}] ${message}`
+
+                const logEntry = document.createElement('div')
+                logEntry.textContent = logMessage
+                logOutput.prepend(logEntry)
+
+                // Keep only the last 100 log entries
+                while (logOutput.children.length > 100) {
+                    logOutput.removeChild(logOutput.lastChild)
+                }
+
+                console.log(logMessage)
+            }
+
+            function updateUI(data) {
+                gameOutput.textContent = JSON.stringify(data, null, 2)
+
+                // Update reels display if we have view data
+                if (data?.data?.view) {
+                    updateReels(data.data.view)
+                }
+            }
+
+            function updateReels(view) {
+                // Clear existing reels
+                reelDisplay.innerHTML = ''
+
+                // Create reel display (simplified - adjust based on actual view structure)
+                for (let i = 0; i < 5; i++) {
+                    for (let j = 0; j < 3; j++) {
+                        const cell = document.createElement('div')
+                        cell.className = 'reel-cell'
+                        cell.textContent = view[i]?.[j] || '?'
+                        reelDisplay.appendChild(cell)
+                    }
+                }
+            }
+
+            // Event Listeners
+            initBtn.addEventListener('click', async () => {
+                const playerId = document.getElementById('playerId').value
+
+                try {
+                    const response = await fetch(`${API_BASE}/init`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ playerId }),
+                    })
+
+                    const data = await response.json()
+
+                    if (data.success) {
+                        gameState = data.data
+                        spinBtn.disabled = false
+                        collectBtn.disabled = false
+                        log(`Game initialized for player: ${playerId}`)
+                        updateUI(data)
+                    } else {
+                        log(`Error: ${data.error || 'Unknown error'}`)
+                    }
+                } catch (error) {
+                    log(`Error initializing game: ${error.message}`)
+                }
+            })
+
+            spinBtn.addEventListener('click', async () => {
+                const playerId = document.getElementById('playerId').value
+                const bet = parseFloat(document.getElementById('bet').value)
+                const betPerLine = parseFloat(
+                    document.getElementById('betPerLine').value
+                )
+
+                try {
+                    const response = await fetch(`${API_BASE}/spin`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            playerId,
+                            bet,
+                            betPerLine,
+                        }),
+                    })
+
+                    const data = await response.json()
+
+                    if (data.success) {
+                        gameState = data
+                        const winAmount = parseFloat(data.winAmount) || 0
+                        if (winAmount > 0) {
+                            log(`🎉 You won ${winAmount} credits!`)
+                        } else {
+                            log('No win this time. Try again!')
+                        }
+                        updateUI(data)
+                    } else {
+                        log(`Error: ${data.error || 'Unknown error'}`)
+                    }
+                } catch (error) {
+                    log(`Error spinning: ${error.message}`)
+                }
+            })
+
+            collectBtn.addEventListener('click', async () => {
+                const playerId = document.getElementById('playerId').value
+
+                try {
+                    const response = await fetch(`${API_BASE}/collect`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ playerId }),
+                    })
+
+                    const data = await response.json()
+
+                    if (data.success) {
+                        log(`Collected win: ${data.amount} credits`)
+                        updateUI(data)
+                    } else {
+                        log(`Error: ${data.error || 'Unknown error'}`)
+                    }
+                } catch (error) {
+                    log(`Error collecting win: ${error.message}`)
+                }
+            })
+        </script>
+    </body>
+</html>
+<!-- curl -X POST "http://localhost:8787/spin/games/AncientEgyptClassic" \
+ -H "Content-Type: application/json" \
+ -H "Accept: application/json" \
+ -d '{
+     "action": "doSpin",
+     "token": "some_dummy_token",
+     "userId": "1",
+     "balance": 100,
+    "shop_id": "1",
+     "game_id": "1",
+     "c": 0.01,
+     "l": 10
+ }'
+ -->
