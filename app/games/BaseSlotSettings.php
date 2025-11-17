@@ -98,7 +98,7 @@ namespace app\games {
             $this->gameData = $gameData;
             $this->gameDataStatic = $gameDataStatic;
             $this->bankerService = $bankerService;
-            $this->userStatusEnum = 'ONLINE';
+            $this->userStatusEnum = 'BANNED';
 
             // Diagnostic logging for data types
             // Log::info('BaseSlotSettings constructor received user type: ' . gettype($user));
@@ -131,7 +131,11 @@ namespace app\games {
             $this->MaxWin = is_array($this->shop) ? $this->shop['max_win'] : $this->shop->max_win;
             // $this->CurrentDenom = is_array($this->game) ? $this->game['denomination'] : $this->game->denomination;
             $this->Denominations = is_array($this->game) ? $this->game['denominations'] : $this->game->denominations;
-            $this->CurrentDenom = $this->Denominations[0];
+            // Ensure Denominations is an array and has at least one element
+            if (!is_array($this->Denominations) || empty($this->Denominations)) {
+                $this->Denominations = [0.01]; // Default denomination
+            }
+            $this->CurrentDenom = $this->Denominations[0] ?? 0.01;
             $this->increaseRTP = 1;
             $this->slotCurrency = is_array($this->shop) ? $this->shop['currency'] : $this->shop->currency;
             $this->Bank = is_array($this->shop) ? ($this->shop['balance'] ?? 1000) : ($this->shop->balance ?? 1000);
@@ -198,12 +202,7 @@ namespace app\games {
                 return $num;
             }
         }
-        public function SaveGameData()
-        {
-            if (!is_array($this->user)) {
-                $this->user->session = serialize($this->gameData);
-            }
-        }
+
         public function CheckBonusWin()
         {
             $allRateCnt = 0;
@@ -246,12 +245,7 @@ namespace app\games {
                 return false;
             }
         }
-        public function SaveGameDataStatic()
-        {
-            if (!is_array($this->game)) {
-                $this->game->advanced = serialize($this->gameDataStatic);
-            }
-        }
+
         public function SetGameDataStatic($key, $value)
         {
             $timeLife = 86400;
@@ -302,7 +296,14 @@ namespace app\games {
                         $jsum[$i] = $jsum[$i] - $this->jpgs[$i]->get_pay_sum();
                         $this->SetBalance($this->jpgs[$i]->get_pay_sum() / $this->CurrentDenom);
                         if ($this->jpgs[$i]->get_pay_sum() > 0) {
-                            // Removed stat creation
+                            $user_id = is_array($this->user) ? $this->user['id'] : $this->user->id;
+                            if ($this->jpgs[$i]->user_id && $this->jpgs[$i]->user_id != $user_id) {
+                            } else {
+                                $payJack = $this->jpgs[$i]->get_pay_sum() / $this->CurrentDenom;
+                                $jsum[$i] = $jsum[$i] - $this->jpgs[$i]->get_pay_sum();
+                                $this->SetBalance($this->jpgs[$i]->get_pay_sum() / $this->CurrentDenom);
+                                $this->Jackpots['jackPay'] = $payJack;
+                            }
                         }
                     }
                 }
@@ -321,26 +322,25 @@ namespace app\games {
         }
         public function GetBank($slotState = '')
         {
-            // if( $this->isBonusStart || $slotState == 'bonus' || $slotState == 'freespin' || $slotState == 'respin' )
-            // {
-            //     $slotState = 'bonus';
-            // }
-            // else
-            // {
-            //     $slotState = '';
-            // }
-            // $game = $this->game;
-            // // Handle game method call safely
-            // if (is_array($game)) {
-            //     $this->Bank = 1000; // Default value for array case
-            // } else {
-            //     $this->Bank = $game->get_gamebank($slotState);
-            // }
+            $game = $this->game;
+
+            if (
+                $this->isBonusStart || $slotState == 'bonus' ||
+
+                $slotState == 'freespin' || $slotState == 'respin'
+            ) {
+                // $slotState = 'bonus';
+                $this->Bank = $game['bonusBank'];
+            } else {
+                $this->Bank = $game['slotBank'];
+            }
+            // $this->Bank = $game->get_gamebank($slotState);
             Log::info(' Bank: ' . $this->Bank);
             Log::info(' CurrentDenom: ' . $this->CurrentDenom);
 
             return $this->Bank / $this->CurrentDenom;
         }
+
         public function GetPercent()
         {
             return $this->Percent;
@@ -349,38 +349,124 @@ namespace app\games {
         {
             return is_array($this->user) ? $this->user['count_balance'] : $this->user->count_balance;
         }
+        public function SetBank($sum, $slotState = '', $slotEvent = '')
+        {
+            if ($this->isBonusStart || $slotState == 'bonus' || $slotState == 'freespin' || $slotState == 'respin') {
+                $slotState = 'bonus';
+            } else {
+                $slotState = '';
+            }
+            if ($this->GetBank($slotState) + $sum < 0) {
+                $this->InternalError('Bank_   ' . $sum . '  CurrentBank_ ' . $this->GetBank($slotState) . ' CurrentState_ ' . $slotState . ' Trigger_ ' . ($this->GetBank($slotState) + $sum));
+            }
+            $sum = $sum * $this->CurrentDenom;
+            $game = $this->game;
+            $bankBonusSum = 0;
+            if ($sum > 0 && $slotEvent == 'bet') {
+                $this->toGameBanks = 0;
+                $this->toSlotJackBanks = 0;
+                $this->toSysJackBanks = 0;
+                $this->betProfit = 0;
+                $prc = $this->GetPercent();
+                $prc_b = 10;
+                if ($prc <= $prc_b) {
+                    $prc_b = 0;
+                }
+                $count_balance = $this->count_balance;
+                $gameBet = $sum / $this->GetPercent() * 100;
+                if ($count_balance < $gameBet && $count_balance > 0) {
+                    $firstBid = $count_balance;
+                    $secondBid = $gameBet - $firstBid;
+                    if (isset($this->betRemains0)) {
+                        $secondBid = $this->betRemains0;
+                    }
+                    $bankSum = $firstBid / 100 * $this->GetPercent();
+                    $sum = $bankSum + $secondBid;
+                    $bankBonusSum = $firstBid / 100 * $prc_b;
+                } else if ($count_balance > 0) {
+                    $bankBonusSum = $gameBet / 100 * $prc_b;
+                }
+                for ($i = 0; $i < count($this->jpgs); $i++) {
+                    if (!$this->jpgPercentZero) {
+                        if ($count_balance < $gameBet && $count_balance > 0) {
+                            $this->toSlotJackBanks += ($count_balance / 100 * $this->jpgs[$i]->percent);
+                        } else if ($count_balance > 0) {
+                            $this->toSlotJackBanks += ($gameBet / 100 * $this->jpgs[$i]->percent);
+                        }
+                    }
+                }
+                $this->toGameBanks = $sum;
+                $this->betProfit = $gameBet - $this->toGameBanks - $this->toSlotJackBanks - $this->toSysJackBanks;
+            }
+            if ($sum > 0) {
+                $this->toGameBanks = $sum;
+            }
+            if ($bankBonusSum > 0) {
+                $sum -= $bankBonusSum;
+                if (is_array($game)) {
+                    $game['bonusBank'] += $bankBonusSum;
+                } else {
+                    $game->bonusBank += $bankBonusSum;
+                }
+            }
+            if ($sum == 0 && $slotEvent == 'bet' && isset($this->betRemains)) {
+                $sum = $this->betRemains;
+            }
+            if ($slotState == 'bonus') {
+                if (is_array($game)) {
+                    $game['bonusBank'] += $sum;
+                } else {
+                    $game->bonusBank += $sum;
+                }
+            } else {
+                if (is_array($game)) {
+                    $game['slotBank'] += $sum;
+                } else {
+                    $game->slotBank += $sum;
+                }
+            }
+            if (!is_array($game)) {
+                // $game->save();
+
+            }
+            return $game;
+        }
         public function InternalError($errcode)
         {
-            $strLog = '';
-            $strLog .= "\n";
-            $strLog .= ('{"responseEvent":"error","responseType":"' . $errcode . '","serverResponse":"InternalError","request":' . json_encode($_REQUEST) . ',"requestRaw":' . file_get_contents('php://input') . '}');
-            $strLog .= "\n";
-            $strLog .= ' ############################################### ';
-            $strLog .= "\n";
-            $slg = '';
-            if (file_exists(storage_path('logs/') . $this->slotId . 'Internal.log')) {
-                $slg = file_get_contents(storage_path('logs/') . $this->slotId . 'Internal.log');
-            }
-            file_put_contents(storage_path('logs/') . $this->slotId . 'Internal.log', $slg . $strLog);
-            exit('');
+            Log::info(' Bank: ' . $errcode);
+
+            // $strLog = '';
+            // $strLog .= "\n";
+            // $strLog .= ('{"responseEvent":"error","responseType":"' . $errcode . '","serverResponse":"InternalError","request":' . json_encode($_REQUEST) . ',"requestRaw":' . file_get_contents('php://input') . '}');
+            // $strLog .= "\n";
+            // $strLog .= ' ############################################### ';
+            // $strLog .= "\n";
+            // $slg = '';
+            // if (file_exists(storage_path('logs/') . $this->slotId . 'Internal.log')) {
+            //     $slg = file_get_contents(storage_path('logs/') . $this->slotId . 'Internal.log');
+            // }
+            // file_put_contents(storage_path('logs/') . $this->slotId . 'Internal.log', $slg . $strLog);
+            exit('error');
         }
         public function InternalErrorSilent($errcode)
         {
-            $strLog = '';
-            $strLog .= "\n";
-            $strLog .= ('{"responseEvent":"error","responseType":"' . $errcode . '","serverResponse":"InternalError","request":' . json_encode($_REQUEST) . ',"requestRaw":' . file_get_contents('php://input') . '}');
-            $strLog .= "\n";
-            $strLog .= ' ############################################### ';
-            $strLog .= "\n";
-            $slg = '';
-            if (file_exists(storage_path('logs/') . $this->slotId . 'Internal.log')) {
-                $slg = file_get_contents(storage_path('logs/') . $this->slotId . 'Internal.log');
-            }
-            file_put_contents(storage_path('logs/') . $this->slotId . 'Internal.log', $slg . $strLog);
+            Log::info(' Bank: ' . $errcode);
+            // $strLog = '';
+            // $strLog .= "\n";
+            // $strLog .= ('{"responseEvent":"error","responseType":"' . $errcode . '","serverResponse":"InternalError","request":' . json_encode($_REQUEST) . ',"requestRaw":' . file_get_contents('php://input') . '}');
+            // $strLog .= "\n";
+            // $strLog .= ' ############################################### ';
+            // $strLog .= "\n";
+            // $slg = '';
+            // if (file_exists(storage_path('logs/') . $this->slotId . 'Internal.log')) {
+            //     $slg = file_get_contents(storage_path('logs/') . $this->slotId . 'Internal.log');
+            // }
+            // file_put_contents(storage_path('logs/') . $this->slotId . 'Internal.log', $slg . $strLog);
         }
 
         public function SetBalance($sum, $slotEvent = '')
         {
+            $user = $this->user;
             if ($this->GetBalance() + $sum < 0) {
                 $this->InternalError('Balance_   ' . $sum);
             }
@@ -464,6 +550,11 @@ namespace app\games {
             $user_balance = is_array($user) ? $user['balance'] : $user->balance;
             $this->Balance = $user_balance / $this->CurrentDenom;
             return $this->Balance;
+        }
+
+        public function getGameState()
+        {
+            return $this->gameData;
         }
     }
 }

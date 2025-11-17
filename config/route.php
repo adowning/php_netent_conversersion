@@ -18,3 +18,4 @@ Route::get('/games', [app\controller\GameController::class, 'index']);
 Route::any('/games/{gameName}', [app\controller\GameController::class, 'play']);
 Route::any('/spin/games/{gameName}', [app\controller\SpinController::class, 'handleSpin']);
 Route::post('/test/spin', [app\controller\TestSpinController::class, 'handleSpin']);
+Route::post('/spin', [app\controller\GameApiController::class, 'spin']);

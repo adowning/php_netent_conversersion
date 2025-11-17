@@ -52,24 +52,23 @@ class SpinController
             $game = $postData['game'] ?? null;
             $userId = $user ? ($user['id'] ?? '') : '';
 
-            Log::info("action: {$action}");
-            // Log::info("playerId: {$playerId}");
-            Log::info("userId: {$userId}");
-            // Log::info("sid: {$sid}");
-            Log::info("gameState: " . json_encode($gameState));
-            Log::info("user: " . ($user ? json_encode($user) : 'null'));
-            Log::info("game: " . ($game ? json_encode($game) : 'null'));
-            Log::info("shop: " . ($shop ? json_encode($shop) : 'null'));
-            Log::info("postData: " . json_encode($postDataArray));
+            error_log("action: {$action}");
+            // Log("playerId: {$playerId}");
+            error_log("userId: {$userId}");
+            // Log("sid: {$sid}");
+            error_log("gameState: " . json_encode($gameState));
+            error_log("user: " . ($user ? json_encode($user) : 'null'));
+            error_log("game: " . ($game ? json_encode($game) : 'null'));
+            error_log("shop: " . ($shop ? json_encode($shop) : 'null'));
+            error_log("postData: " . json_encode($postDataArray));
 
 
-            $server->handle($action, $userId,  $user,$game, $shop, $postDataArray);
+            $server->handle($action, $userId,  $user, $game, $shop, $postDataArray);
             $output = ob_get_clean();
 
             // 5. Return the captured output as the response.
             // The handle() method in Server.php is expected to echo a JSON string.
             return new Response(200, ['Content-Type' => 'application/json'], $output);
-
         } catch (\Exception $e) {
             Log::error("Error during game execution for {$gameName}: " . $e->getMessage());
             $errorResponse = json_encode(['error' => 'An internal server error occurred.']);
